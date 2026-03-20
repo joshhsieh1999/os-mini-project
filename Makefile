@@ -8,10 +8,12 @@ SRC_KERNEL = src/kernel/kernel.c src/kernel/syscall.c \
              src/kernel/process.c src/kernel/mmu.c src/kernel/vfs.c
 SRC_LIB    = src/lib/kprintf.c
 SRC_MAIN   = src/main.c
+SRC_ASM    = src/hal/context_switch.S
 SRCS       = $(SRC_MAIN) $(SRC_HAL) $(SRC_KERNEL) $(SRC_LIB)
 
 BUILD_DIR = build
-OBJS      = $(patsubst src/%.c,$(BUILD_DIR)/%.o,$(SRCS))
+OBJS      = $(patsubst src/%.c,$(BUILD_DIR)/%.o,$(SRCS)) \
+            $(patsubst src/%.S,$(BUILD_DIR)/%.o,$(SRC_ASM))
 TARGET    = $(BUILD_DIR)/zenos
 
 # Test files
@@ -28,6 +30,10 @@ $(TARGET): $(OBJS)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^
 
 $(BUILD_DIR)/%.o: src/%.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -c -o $@ $<
+
+$(BUILD_DIR)/%.o: src/%.S
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -c -o $@ $<
 

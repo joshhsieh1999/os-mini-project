@@ -15,6 +15,19 @@ static zen_pid_t  g_next_pid = 1;
 /* Bump allocator for stacks (replaced by frame allocator in Phase 3) */
 static zen_paddr_t g_stack_alloc_next = 0;
 
+/* Kernel context for switching back */
+extern zen_context_t g_kernel_ctx;
+
+/* ── Entry Trampoline ── */
+/* hal_context_switch "returns" here on a fresh process.
+   Calls the entry function, then sched_exit if it returns. */
+static void context_entry_trampoline(void)
+{
+    zen_pcb_t *pcb = sched_current();
+    pcb->entry();
+    sched_exit(0);
+}
+
 /* ── Ready Queue (Circular Singly-Linked List) ── */
 
 static void enqueue_ready(int32_t idx)
@@ -38,7 +51,6 @@ static int32_t dequeue_ready(void)
 
     int32_t idx = g_ready_head;
     if (g_ready_head == g_ready_tail) {
-        /* Last element */
         g_ready_head = -1;
         g_ready_tail = -1;
     } else {
@@ -65,7 +77,6 @@ static int32_t find_idx(zen_pid_t pid)
 static int32_t handle_exit(zen_syscall_args_t *args)
 {
     sched_exit(args->args[0]);
-    /* Not reached if another process exists */
     return ZEN_OK;
 }
 
@@ -111,7 +122,6 @@ void sched_init(void)
 
 void sched_shutdown(void)
 {
-    /* Mark everything unused */
     for (uint32_t i = 0; i < ZEN_MAX_PROCS; i++) {
         g_proc_table[i].state = ZEN_PROC_UNUSED;
     }
@@ -134,7 +144,9 @@ zen_pid_t sched_create_process(void (*entry)(void))
         return ZEN_ENOPROC;
     }
 
-    /* Allocate stack from simulated RAM (bump allocator) */
+    /* Allocate stack from simulated RAM (bump allocator).
+       This is real host memory (inside the HAL calloc block),
+       so the process runs its C call frames on this stack. */
     zen_paddr_t stack_base = g_stack_alloc_next;
     if (stack_base + ZEN_PROC_STACK_SIZE > ZEN_PHYS_RAM_SIZE) {
         return ZEN_ENOMEM;
@@ -150,13 +162,17 @@ zen_pid_t sched_create_process(void (*entry)(void))
     pcb->stack_size        = ZEN_PROC_STACK_SIZE;
     pcb->quantum_remaining = ZEN_SCHED_QUANTUM;
     pcb->entry             = entry;
-    pcb->first_run         = true;
     pcb->next_idx          = -1;
     pcb->exit_code         = 0;
 
-    /* Set initial simulated SP to top of stack */
+    /* Set initial simulated SP */
     pcb->regs.sp = stack_base + ZEN_PROC_STACK_SIZE;
     pcb->regs.flags = 0;
+
+    /* Set up the real context: stack pointer + return address.
+       On first switch, hal_context_switch "returns" into the trampoline. */
+    void *stack_top = (uint8_t *)hal_ram_ptr(stack_base) + ZEN_PROC_STACK_SIZE;
+    hal_context_init(&pcb->context, stack_top, context_entry_trampoline);
 
     enqueue_ready(slot);
     return pcb->pid;
@@ -232,16 +248,9 @@ void sched_run_current(void)
     if (!pcb) {
         return;
     }
-
-    if (pcb->first_run) {
-        pcb->first_run = false;
-        pcb->state = ZEN_PROC_RUNNING;
-        pcb->entry();
-        /* If entry() returns without calling SYS_EXIT */
-        sched_exit(0);
-    } else {
-        hal_context_restore(pcb->context, 1);
-    }
+    pcb->state = ZEN_PROC_RUNNING;
+    hal_context_switch(&g_kernel_ctx, &pcb->context);
+    /* Returns here when the process switches back to the kernel */
 }
 
 void sched_yield(void)
@@ -253,11 +262,8 @@ void sched_yield(void)
 
     pcb->state = ZEN_PROC_READY;
     pcb->quantum_remaining = ZEN_SCHED_QUANTUM;
+    enqueue_ready(g_current_idx);
 
-    int32_t old_idx = g_current_idx;
-    enqueue_ready(old_idx);
-
-    /* Pick next process */
     int32_t next = dequeue_ready();
     if (next >= 0) {
         g_current_idx = next;
@@ -265,13 +271,9 @@ void sched_yield(void)
         g_proc_table[next].quantum_remaining = ZEN_SCHED_QUANTUM;
     }
 
-    /* Save our context; when restored later we return here */
-    if (hal_context_save(pcb->context) == 0) {
-        /* Return to kernel */
-        extern jmp_buf g_kernel_ctx;
-        hal_context_restore(g_kernel_ctx, 1);
-    }
-    /* Resumed: we're back */
+    /* Switch back to kernel */
+    hal_context_switch(&pcb->context, &g_kernel_ctx);
+    /* Resumed: process continues here when re-dispatched */
 }
 
 void sched_exit(int32_t exit_code)
@@ -284,7 +286,6 @@ void sched_exit(int32_t exit_code)
     pcb->state = ZEN_PROC_ZOMBIE;
     pcb->exit_code = exit_code;
 
-    /* Pick next process */
     int32_t next = dequeue_ready();
     if (next >= 0) {
         g_current_idx = next;
@@ -294,9 +295,8 @@ void sched_exit(int32_t exit_code)
         g_current_idx = -1;
     }
 
-    /* Return to kernel */
-    extern jmp_buf g_kernel_ctx;
-    hal_context_restore(g_kernel_ctx, 1);
+    /* Switch back to kernel (context saved but never restored) */
+    hal_context_switch(&pcb->context, &g_kernel_ctx);
 }
 
 void sched_sleep(uint32_t ticks)
@@ -309,9 +309,6 @@ void sched_sleep(uint32_t ticks)
     pcb->state = ZEN_PROC_WAITING;
     pcb->sleep_ticks = ticks;
 
-    int32_t old_idx = g_current_idx;
-
-    /* Pick next process */
     int32_t next = dequeue_ready();
     if (next >= 0) {
         g_current_idx = next;
@@ -321,11 +318,8 @@ void sched_sleep(uint32_t ticks)
         g_current_idx = -1;
     }
 
-    /* Save our context */
-    if (hal_context_save(g_proc_table[old_idx].context) == 0) {
-        extern jmp_buf g_kernel_ctx;
-        hal_context_restore(g_kernel_ctx, 1);
-    }
+    /* Switch back to kernel */
+    hal_context_switch(&pcb->context, &g_kernel_ctx);
     /* Resumed after sleep */
 }
 

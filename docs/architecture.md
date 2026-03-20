@@ -5,7 +5,7 @@
 ZenOS emulates a monolithic kernel running in a single userspace process.
 All "hardware" is simulated: physical RAM is a heap-allocated block, the timer
 is a software counter, interrupts are synchronous callbacks, and context
-switches use `setjmp`/`longjmp`.
+switches use explicit register save/restore via aarch64 assembly.
 
 ## Layer Diagram
 
@@ -30,7 +30,8 @@ switches use `setjmp`/`longjmp`.
 │  - Physical RAM: single calloc(16 MiB)          │
 │  - Timer: monotonic tick counter                │
 │  - IRQ: callback table (TIMER, SYSCALL, FAULT)  │
-│  - Context: setjmp/longjmp wrappers             │
+│  - Context: asm register save/restore            │
+│  - Per-process stacks (from RAM block)           │
 └─────────────────────────────────────────────────┘
 ```
 
@@ -44,31 +45,35 @@ switches use `setjmp`/`longjmp`.
 6. `vfs_init()` — creates root inode, registers VFS syscalls
 7. Register IRQ handlers (timer, syscall, fault)
 8. Create init process (PID 1)
-9. Enter main loop: `kernel_tick()` + `sched_reap_zombies()`
+9. Enter main loop: `kernel_tick()` + `sched_run_current()`
 10. On shutdown: cleanup in reverse init order, `exit(0)`
 
 ## Context Switch Flow
 
+Each process has its own stack (8 KiB, carved from the HAL RAM block).
+`hal_context_switch(old, new)` is an aarch64 assembly routine that saves
+callee-saved registers (x19-x28, fp, lr, sp, d8-d15) into `old`, loads
+from `new`, and `ret`s into the new context.
+
 ```
-kernel_tick()
+kernel_main loop
   │
-  ├─ setjmp(g_kernel_ctx) ─── saves kernel return point
+  ├─ sched_run_current()
+  │   └─ hal_context_switch(&g_kernel_ctx, &pcb->context)
+  │       [saves kernel regs, loads process regs, ret]
   │
-  ├─ sched_run_current() ──── jumps into process
-  │   │
-  │   ├─ [first run] ──────── call entry(), sched_exit(0) on return
-  │   └─ [resumed] ────────── longjmp(pcb->context)
-  │
-  │   ... process runs ...
+  │   ... process runs on its own stack ...
   │
   │   zen_syscall(SYS_YIELD)
-  │     │
   │     └─ sched_yield()
-  │         ├─ setjmp(pcb->context) ── saves process state
-  │         └─ longjmp(g_kernel_ctx) ── returns to kernel
+  │         └─ hal_context_switch(&pcb->context, &g_kernel_ctx)
+  │             [saves process regs, loads kernel regs, ret]
   │
-  └── back in kernel_tick() after setjmp returns non-zero
+  └── sched_run_current() returns ── kernel loop continues
 ```
+
+For a freshly created process, `hal_context_init` sets `lr` to a
+trampoline function that calls `pcb->entry()` then `sched_exit(0)`.
 
 ## Memory Model
 

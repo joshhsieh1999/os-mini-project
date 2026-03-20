@@ -3,7 +3,6 @@
 
 #include "zen/types.h"
 #include "zen/config.h"
-#include <setjmp.h>
 
 /* ── Simulated CPU Register File ── */
 typedef struct {
@@ -45,8 +44,25 @@ void hal_irq_register(zen_irq_t irq, zen_irq_handler_t handler);
 void hal_irq_raise(zen_irq_t irq, void *context);
 
 /* ── Context Switching ── */
-int         hal_context_save(jmp_buf buf);
-_Noreturn void hal_context_restore(jmp_buf buf, int val);
+
+/* Saved callee-saved registers for aarch64.
+   Written/read by the assembly routine in context_switch.S. */
+typedef struct {
+    uint64_t x19, x20, x21, x22, x23, x24;
+    uint64_t x25, x26, x27, x28;
+    uint64_t x29;   /* frame pointer */
+    uint64_t x30;   /* link register (return address) */
+    uint64_t sp;
+    uint64_t d8, d9, d10, d11, d12, d13, d14, d15;
+} zen_context_t;
+
+/* Save current callee-saved regs into old_ctx, load from new_ctx, ret. */
+void hal_context_switch(zen_context_t *old_ctx, zen_context_t *new_ctx);
+
+/* Set up a fresh context: when switched to, execution starts at
+   trampoline() on the given stack. */
+void hal_context_init(zen_context_t *ctx, void *stack_top,
+                      void (*trampoline)(void));
 
 /* ── Diagnostic ── */
 _Noreturn void hal_halt(const char *reason);

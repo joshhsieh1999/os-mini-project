@@ -11,9 +11,9 @@
 
 static bool g_shutdown = false;
 
-/* Kernel context for returning from process dispatch.
-   Extern'd by process.c for sched_yield/sched_exit/sched_sleep. */
-jmp_buf g_kernel_ctx;
+/* Kernel context — saved/restored by hal_context_switch.
+   Extern'd by process.c for switching back to the kernel. */
+zen_context_t g_kernel_ctx;
 
 /* ── IRQ Handlers ── */
 
@@ -53,7 +53,11 @@ static void init_process(void)
 {
     int32_t pid = zen_syscall(ZEN_SYS_GETPID, 0, 0, 0, 0);
     kprintf("init: PID %d running\n", pid);
-    zen_syscall(ZEN_SYS_SHUTDOWN, 0, 0, 0, 0);
+
+    /* init stays alive forever — like Linux PID 1 */
+    for (;;) {
+        zen_syscall(ZEN_SYS_YIELD, 0, 0, 0, 0);
+    }
 }
 
 /* ── Kernel Public API ── */
@@ -82,19 +86,7 @@ bool kernel_shutdown_requested(void)
 int32_t kernel_tick(void)
 {
     hal_timer_tick();
-
-    zen_pcb_t *current = sched_current();
-    if (!current) {
-        return ZEN_EAGAIN;
-    }
-
-    /* Save kernel return point */
-    if (hal_context_save(g_kernel_ctx) == 0) {
-        /* First return from setjmp: jump into the user process */
-        sched_run_current();
-        /* NOT REACHED */
-    }
-    /* Second return: process yielded/exited, we are back in kernel */
+    sched_reap_zombies();
     return ZEN_OK;
 }
 
@@ -130,16 +122,27 @@ _Noreturn void kernel_main(void)
 
     kprintf("boot complete, entering main loop\n");
 
-    /* Main kernel loop */
-    while (!kernel_shutdown_requested()) {
-        int32_t rc = kernel_tick();
-        if (rc == ZEN_EAGAIN) {
-            /* No runnable processes and no shutdown — deadlock */
-            if (!kernel_shutdown_requested()) {
-                kernel_panic("no runnable processes (deadlock)");
-            }
+    /*
+     * Main kernel loop.
+     *
+     * sched_run_current() calls hal_context_switch which saves
+     * the kernel's registers into g_kernel_ctx and switches to
+     * the process's stack. When the process yields/exits/sleeps,
+     * it switches back and sched_run_current() returns normally.
+     */
+    for (;;) {
+        if (kernel_shutdown_requested()) {
+            break;
         }
-        sched_reap_zombies();
+
+        kernel_tick();
+
+        zen_pcb_t *current = sched_current();
+        if (!current) {
+            continue;
+        }
+
+        sched_run_current();
     }
 
     kprintf("shutting down...\n");

@@ -109,7 +109,6 @@ void test_vfs(void)
     sched_create_process(vfs_test_process);
 
     /* Run the kernel loop manually */
-    extern jmp_buf g_kernel_ctx;
     extern bool kernel_shutdown_requested(void);
 
     while (!kernel_shutdown_requested()) {
@@ -120,9 +119,7 @@ void test_vfs(void)
             cur = sched_current();
             if (!cur) break;
         }
-        if (hal_context_save(g_kernel_ctx) == 0) {
-            sched_run_current();
-        }
+        sched_run_current();
         sched_reap_zombies();
     }
 

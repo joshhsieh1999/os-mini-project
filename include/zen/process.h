@@ -4,7 +4,6 @@
 #include "zen/types.h"
 #include "zen/config.h"
 #include "zen/hal.h"
-#include <setjmp.h>
 
 /* ── Process States ── */
 typedef enum {
@@ -30,8 +29,8 @@ typedef struct zen_pcb {
     /* Simulated CPU state */
     zen_cpu_regs_t    regs;
 
-    /* Context switch buffer */
-    jmp_buf           context;
+    /* Context switch state (callee-saved regs + SP) */
+    zen_context_t     context;
 
     /* Stack region in simulated RAM */
     zen_paddr_t       stack_base;
@@ -54,9 +53,6 @@ typedef struct zen_pcb {
 
     /* Entry function */
     void            (*entry)(void);
-
-    /* First run flag */
-    bool              first_run;
 
     /* Ready queue linkage (index into proc table, -1 = none) */
     int32_t           next_idx;

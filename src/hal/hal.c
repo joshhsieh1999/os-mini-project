@@ -75,15 +75,17 @@ void hal_irq_raise(zen_irq_t irq, void *context)
 }
 
 /* ── Context Switching ── */
+/* hal_context_switch is in context_switch.S (assembly) */
 
-int hal_context_save(jmp_buf buf)
+void hal_context_init(zen_context_t *ctx, void *stack_top,
+                      void (*trampoline)(void))
 {
-    return setjmp(buf);
-}
-
-void hal_context_restore(jmp_buf buf, int val)
-{
-    longjmp(buf, val);
+    memset(ctx, 0, sizeof(*ctx));
+    /* Align stack down to 16 bytes (aarch64 ABI requirement) */
+    uintptr_t sp = (uintptr_t)stack_top & ~(uintptr_t)0xF;
+    ctx->sp  = sp;
+    ctx->x30 = (uint64_t)(uintptr_t)trampoline;
+    ctx->x29 = 0;
 }
 
 /* ── Diagnostic ── */

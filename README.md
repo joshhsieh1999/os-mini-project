@@ -4,7 +4,7 @@ A Linux-style kernel emulator written in C11 that runs entirely in userspace.
 
 ## What it implements
 
-- **HAL** — 16 MiB simulated RAM, timer, IRQ controller, `setjmp`/`longjmp` context switching
+- **HAL** — 16 MiB simulated RAM, timer, IRQ controller, register-based context switching (aarch64 assembly)
 - **Scheduler** — round-robin process management with PCBs and READY/RUNNING/WAITING/ZOMBIE states
 - **Software MMU** — bitmap frame allocator, per-process page tables, virtual-to-physical translation
 - **VFS** — in-memory file system with inodes, directories, file I/O, and an LRU buffer cache

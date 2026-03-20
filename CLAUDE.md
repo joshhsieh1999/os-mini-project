@@ -3,8 +3,8 @@
 ## Architecture
 
 ZenOS is a C11 monolithic kernel emulator that simulates Linux-style OS abstractions
-entirely in userspace. It runs as a single process, using `setjmp`/`longjmp` for
-cooperative and preemptive context switching between simulated processes.
+entirely in userspace. It runs as a single process, using explicit register
+save/restore (aarch64 assembly) for context switching between simulated processes.
 
 ### Layering
 
@@ -21,7 +21,7 @@ cooperative and preemptive context switching between simulated processes.
 │  - Physical RAM (single calloc block)       │
 │  - Timer (monotonic tick counter)           │
 │  - IRQ controller (callback dispatch)       │
-│  - Context switch (setjmp/longjmp wrappers) │
+│  - Context switch (asm register save/restore)│
 └─────────────────────────────────────────────┘
 ```
 
@@ -29,12 +29,12 @@ cooperative and preemptive context switching between simulated processes.
 
 - **Single allocation**: The HAL allocates one 16 MiB block via `calloc`. All simulated
   physical memory lives inside this block. No other `malloc` calls in the kernel.
-- **HAL boundary**: The kernel never includes `<setjmp.h>`, `<stdlib.h>`, or `<time.h>`
-  directly. All hardware-like operations go through `hal_*()` functions.
-- **Context switching**: `setjmp` saves kernel/process contexts. `longjmp` switches
-  between them. The kernel saves its context in `g_kernel_ctx` before dispatching to
-  a process. Processes return to the kernel by saving their own context and `longjmp`-ing
-  back to `g_kernel_ctx`.
+- **HAL boundary**: The kernel never includes `<stdlib.h>` or `<time.h>` directly.
+  All hardware-like operations go through `hal_*()` functions.
+- **Context switching**: Each process gets its own real C stack (carved from the HAL
+  RAM block). An aarch64 assembly routine (`hal_context_switch`) saves/restores
+  callee-saved registers (x19-x28, fp, lr, sp, d8-d15) to switch between kernel
+  and process contexts. No `setjmp`/`longjmp`.
 - **Interrupt model**: Synchronous callback-based. `hal_irq_raise()` calls the registered
   handler immediately. Timer IRQ triggers `sched_tick()`. Syscall IRQ triggers dispatch.
 - **Single-level page tables**: 256 entries per process = 1 MiB virtual address space.

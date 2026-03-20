@@ -14,7 +14,7 @@ system — as a monolithic kernel simulation built on a Hardware Abstraction Lay
 
 ### Deliverables
 - Hardware Abstraction Layer: physical RAM (16 MiB block), timer, IRQ controller,
-  context-switch primitives (`setjmp`/`longjmp` wrappers)
+  context-switch primitives (aarch64 register save/restore assembly)
 - System call dispatch table (32 slots) with software interrupt mechanism
 - `kernel_main()` boot sequence and tick-based main loop
 - `kprintf()` kernel logging utility
@@ -33,7 +33,7 @@ system — as a monolithic kernel simulation built on a Hardware Abstraction Lay
 ### Deliverables
 - Process Control Block (PCB) with states: UNUSED, READY, RUNNING, WAITING, ZOMBIE
 - Round-robin scheduler with configurable quantum (circular ready queue)
-- Context switching: kernel <-> process via `setjmp`/`longjmp`
+- Context switching: kernel <-> process via explicit register save/restore
 - Syscalls: `exit`, `yield`, `getpid`, `sleep`, `shutdown`
 - Zombie reaping and process slot recycling
 
