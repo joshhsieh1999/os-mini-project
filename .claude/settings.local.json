@@ -1,0 +1,11 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(gcc --version)",
+      "Bash(make --version)",
+      "Bash(valgrind --version)",
+      "Bash(make:*)",
+      "Bash(./build/zenos 2>&1)"
+    ]
+  }
+}
