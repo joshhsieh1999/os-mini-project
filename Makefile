@@ -3,10 +3,10 @@ CFLAGS  = -std=c11 -Wall -Wextra -Werror -g -Iinclude
 LDFLAGS =
 
 # Source files
-SRC_HAL    = src/hal/hal.c src/hal/hal_timer.c
+SRC_HAL    = src/hal/hal.c src/hal/hal_timer.c src/hal/hal_net.c
 SRC_KERNEL = src/kernel/kernel.c src/kernel/syscall.c \
              src/kernel/process.c src/kernel/mmu.c src/kernel/vfs.c \
-             src/kernel/shell.c
+             src/kernel/net.c src/kernel/shell.c
 SRC_LIB    = src/lib/kprintf.c
 SRC_MAIN   = src/main.c
 SRC_ASM    = src/hal/context_switch.S
@@ -19,7 +19,8 @@ TARGET    = $(BUILD_DIR)/zenos
 
 # Test files
 TEST_SRCS   = tests/test_main.c tests/test_hal.c tests/test_syscall.c \
-              tests/test_process.c tests/test_mmu.c tests/test_vfs.c
+              tests/test_process.c tests/test_mmu.c tests/test_vfs.c \
+              tests/test_net.c
 TEST_OBJS   = $(filter-out $(BUILD_DIR)/main.o,$(OBJS))
 TEST_TARGET = $(BUILD_DIR)/zenos_tests
 

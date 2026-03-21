@@ -35,7 +35,22 @@
 /* Signal handler alternate stack size */
 #define ZEN_SIGSTACK_SIZE       (16U * 1024U)
 
-/* Stack size per simulated process: 8 KiB */
-#define ZEN_PROC_STACK_SIZE     (8U * 1024U)
+/* Stack size per simulated process: 32 KiB
+   (increased from 8 KiB to support heavyweight HAL calls like getaddrinfo) */
+#define ZEN_PROC_STACK_SIZE     (32U * 1024U)
+
+/* Networking */
+#define ZEN_MAX_SOCKETS         32U
+#define ZEN_MAX_SK_BUFFS        64U
+#define ZEN_LISTEN_BACKLOG      4U
+#define ZEN_SKBUF_QUEUE_MAX     8U
+#define ZEN_LOOPBACK_ADDR       0x7F000001U  /* 127.0.0.1 */
+#define ZEN_LOOPBACK_MTU        65536U
+#define ZEN_MAX_PORTS           256U
+#define ZEN_UNIX_PATH_MAX       63U
+
+/* External network */
+#define ZEN_ETH0_MTU            1500U
+#define ZEN_HAL_NET_MAX_SLOTS   32U
 
 #endif /* ZEN_CONFIG_H */

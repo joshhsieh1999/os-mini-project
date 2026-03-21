@@ -1,4 +1,5 @@
 #include "zen/vfs.h"
+#include "zen/net.h"
 #include "zen/hal.h"
 #include "zen/mmu.h"
 #include "zen/process.h"
@@ -276,10 +277,11 @@ zen_fd_t vfs_open(const char *path, uint32_t flags)
             return ZEN_EINVAL;
         }
         for (uint32_t i = 0; i < ZEN_MAX_FD; i++) {
-            if (proc->fd_table[i].inode == 0) {
-                proc->fd_table[i].inode = 1;
+            if (proc->fd_table[i].type == ZEN_FD_NONE) {
+                proc->fd_table[i].type   = ZEN_FD_FILE;
+                proc->fd_table[i].inode  = 1;
                 proc->fd_table[i].offset = 0;
-                proc->fd_table[i].flags = flags;
+                proc->fd_table[i].flags  = flags;
                 return (zen_fd_t)i;
             }
         }
@@ -363,7 +365,8 @@ zen_fd_t vfs_open(const char *path, uint32_t flags)
     }
 
     for (uint32_t i = 0; i < ZEN_MAX_FD; i++) {
-        if (proc->fd_table[i].inode == 0) {
+        if (proc->fd_table[i].type == ZEN_FD_NONE) {
+            proc->fd_table[i].type   = ZEN_FD_FILE;
             proc->fd_table[i].inode  = current_ino;
             proc->fd_table[i].offset = 0;
             proc->fd_table[i].flags  = flags;
@@ -381,13 +384,24 @@ int32_t vfs_close(zen_fd_t fd)
     if (!proc || fd < 0 || fd >= (zen_fd_t)ZEN_MAX_FD) {
         return ZEN_EBADF;
     }
-    if (proc->fd_table[fd].inode == 0) {
+    zen_fd_entry_t *fde = &proc->fd_table[fd];
+
+    if (fde->type == ZEN_FD_SOCKET) {
+        int32_t rc = net_close(fde->sock_idx);
+        fde->type     = ZEN_FD_NONE;
+        fde->sock_idx = 0;
+        fde->flags    = 0;
+        return rc;
+    }
+
+    if (fde->type != ZEN_FD_FILE) {
         return ZEN_EBADF;
     }
 
-    proc->fd_table[fd].inode  = 0;
-    proc->fd_table[fd].offset = 0;
-    proc->fd_table[fd].flags  = 0;
+    fde->type   = ZEN_FD_NONE;
+    fde->inode  = 0;
+    fde->offset = 0;
+    fde->flags  = 0;
     return ZEN_OK;
 }
 
@@ -398,7 +412,7 @@ zen_ssize_t vfs_read(zen_fd_t fd, void *buf, uint32_t count)
         return ZEN_EBADF;
     }
     zen_fd_entry_t *fde = &proc->fd_table[fd];
-    if (fde->inode == 0) {
+    if (fde->type != ZEN_FD_FILE) {
         return ZEN_EBADF;
     }
 
@@ -447,7 +461,7 @@ zen_ssize_t vfs_write(zen_fd_t fd, const void *buf, uint32_t count)
         return ZEN_EBADF;
     }
     zen_fd_entry_t *fde = &proc->fd_table[fd];
-    if (fde->inode == 0) {
+    if (fde->type != ZEN_FD_FILE) {
         return ZEN_EBADF;
     }
 
@@ -508,7 +522,7 @@ static int32_t handle_open(zen_syscall_args_t *args)
 {
     /* args[0] = pointer to path string (in real address space),
        args[1] = flags */
-    const char *path = (const char *)(uintptr_t)args->args[0];
+    const char *path = (const char *)args->args[0];
     uint32_t flags = (uint32_t)args->args[1];
     return vfs_open(path, flags);
 }
@@ -521,7 +535,7 @@ static int32_t handle_close(zen_syscall_args_t *args)
 static int32_t handle_read(zen_syscall_args_t *args)
 {
     zen_fd_t fd = (zen_fd_t)args->args[0];
-    void *buf   = (void *)(uintptr_t)args->args[1];
+    void *buf   = (void *)args->args[1];
     uint32_t count = (uint32_t)args->args[2];
     return vfs_read(fd, buf, count);
 }
@@ -529,7 +543,7 @@ static int32_t handle_read(zen_syscall_args_t *args)
 static int32_t handle_write(zen_syscall_args_t *args)
 {
     zen_fd_t fd      = (zen_fd_t)args->args[0];
-    const void *buf  = (const void *)(uintptr_t)args->args[1];
+    const void *buf  = (const void *)args->args[1];
     uint32_t count   = (uint32_t)args->args[2];
     return vfs_write(fd, buf, count);
 }

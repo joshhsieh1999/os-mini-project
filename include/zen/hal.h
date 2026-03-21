@@ -86,4 +86,27 @@ void    hal_idle(void);
 /* ── Diagnostic ── */
 _Noreturn void hal_halt(const char *reason);
 
+/* ── HAL Network Driver ── */
+int32_t     hal_net_init(void);
+void        hal_net_shutdown(void);
+
+int32_t     hal_net_socket(int domain, int type, int protocol);
+int32_t     hal_net_close(int32_t slot);
+
+int32_t     hal_net_connect(int32_t slot, uint32_t addr, uint16_t port);
+int32_t     hal_net_connect_result(int32_t slot);
+zen_ssize_t hal_net_send(int32_t slot, const void *buf, uint32_t len);
+zen_ssize_t hal_net_recv(int32_t slot, void *buf, uint32_t len);
+
+int32_t     hal_net_bind(int32_t slot, uint32_t addr, uint16_t port);
+int32_t     hal_net_listen(int32_t slot, int backlog);
+int32_t     hal_net_accept(int32_t slot, uint32_t *peer_addr,
+                           uint16_t *peer_port);
+
+int32_t     hal_net_poll(uint32_t *readable_mask, uint32_t *writable_mask);
+int32_t     hal_net_resolve(const char *hostname, uint32_t *out_addr);
+
+/* Monotonic clock in microseconds (for RTT measurement) */
+uint64_t    hal_clock_us(void);
+
 #endif /* ZEN_HAL_H */

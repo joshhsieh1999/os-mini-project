@@ -21,4 +21,7 @@ void kernel_request_shutdown(void);
 /* Check if shutdown was requested. */
 bool kernel_shutdown_requested(void);
 
+/* Reset shutdown flag (for test harness). */
+void kernel_reset_shutdown(void);
+
 #endif /* ZEN_KERNEL_H */

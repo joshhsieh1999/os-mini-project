@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include "zen/process.h"
+#include "zen/net.h"
 #include "zen/kernel.h"
 #include "zen/syscall.h"
 #include "zen/mmu.h"
@@ -288,6 +289,19 @@ void sched_tick(void)
         }
     }
 
+    /* Wake NET-waiting processes if their socket has data */
+    for (uint32_t i = 0; i < ZEN_MAX_PROCS; i++) {
+        if (g_proc_table[i].state == ZEN_PROC_WAITING &&
+            g_proc_table[i].wait_reason == ZEN_WAIT_NET) {
+            if (net_socket_has_data(g_proc_table[i].wait_sock_idx)) {
+                g_proc_table[i].state = ZEN_PROC_READY;
+                g_proc_table[i].wait_reason = ZEN_WAIT_NONE;
+                g_proc_table[i].wait_sock_idx = 0;
+                enqueue_ready((int32_t)i);
+            }
+        }
+    }
+
     /* If no current process, try to pick one */
     if (g_current_idx < 0) {
         int32_t next = dequeue_ready();
@@ -424,6 +438,30 @@ void sched_wait_io(void)
     /* Switch back to kernel */
     hal_context_switch(&pcb->context, &g_kernel_ctx);
     /* Resumed after IO completes */
+}
+
+void sched_wait_net(void)
+{
+    zen_pcb_t *pcb = sched_current();
+    if (!pcb) {
+        return;
+    }
+
+    pcb->state = ZEN_PROC_WAITING;
+    pcb->wait_reason = ZEN_WAIT_NET;
+
+    int32_t next = dequeue_ready();
+    if (next >= 0) {
+        g_current_idx = next;
+        g_proc_table[next].state = ZEN_PROC_RUNNING;
+        g_proc_table[next].quantum_remaining = ZEN_SCHED_QUANTUM;
+    } else {
+        g_current_idx = -1;
+    }
+
+    /* Switch back to kernel */
+    hal_context_switch(&pcb->context, &g_kernel_ctx);
+    /* Resumed after net data arrives */
 }
 
 void sched_reap_zombies(void)

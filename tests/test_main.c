@@ -9,6 +9,7 @@ extern void test_process(void);
 extern void test_mmu(void);
 extern void test_vfs(void);
 extern void test_preemption(void);
+extern void test_net(void);
 
 int main(void)
 {
@@ -18,6 +19,7 @@ int main(void)
     test_mmu();
     test_vfs();
     test_preemption();
+    test_net();
     TEST_SUMMARY();
     return 0;
 }

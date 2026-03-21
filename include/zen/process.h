@@ -18,14 +18,24 @@ typedef enum {
 typedef enum {
     ZEN_WAIT_NONE  = 0,
     ZEN_WAIT_SLEEP = 1,
-    ZEN_WAIT_IO    = 2
+    ZEN_WAIT_IO    = 2,
+    ZEN_WAIT_NET   = 3
 } zen_wait_reason_t;
+
+/* ── File Descriptor Types ── */
+typedef enum {
+    ZEN_FD_NONE   = 0,
+    ZEN_FD_FILE   = 1,
+    ZEN_FD_SOCKET = 2
+} zen_fd_type_t;
 
 /* ── Per-process File Descriptor Table Entry ── */
 typedef struct {
-    zen_ino_t   inode;      /* Global inode number (0 = unused) */
-    zen_off_t   offset;     /* Current read/write position */
+    zen_fd_type_t type;     /* FD type discriminator */
+    zen_ino_t   inode;      /* Global inode number (files only) */
+    zen_off_t   offset;     /* Current read/write position (files only) */
     uint32_t    flags;      /* Open flags */
+    uint32_t    sock_idx;   /* Socket table index (sockets only) */
 } zen_fd_entry_t;
 
 /* ── Process Control Block ── */
@@ -69,6 +79,9 @@ typedef struct zen_pcb {
     char              stdin_buf[256];
     int32_t           stdin_len;
 
+    /* Network wait context */
+    uint32_t          wait_sock_idx;
+
     /* Ready queue linkage (index into proc table, -1 = none) */
     int32_t           next_idx;
 
@@ -93,6 +106,7 @@ void        sched_yield(void);
 void        sched_exit(int32_t exit_code);
 void        sched_sleep(uint32_t ticks);
 void        sched_wait_io(void);
+void        sched_wait_net(void);
 void        sched_reap_zombies(void);
 void        sched_preempt(void);
 uint32_t    sched_count(zen_proc_state_t state);

@@ -4,6 +4,7 @@
 #include "zen/process.h"
 #include "zen/mmu.h"
 #include "zen/vfs.h"
+#include "zen/net.h"
 #include "zen/shell.h"
 #include "zen/errno.h"
 #include <stdio.h>
@@ -94,8 +95,14 @@ bool kernel_shutdown_requested(void)
     return g_shutdown;
 }
 
+void kernel_reset_shutdown(void)
+{
+    g_shutdown = false;
+}
+
 int32_t kernel_tick(void)
 {
+    net_poll_external();
     hal_drain_pending_ticks();
     sched_reap_zombies();
     return ZEN_OK;
@@ -109,12 +116,16 @@ _Noreturn void kernel_main(void)
     if (hal_init() != ZEN_OK) {
         kernel_panic("hal_init failed");
     }
+    if (hal_net_init() != ZEN_OK) {
+        kernel_panic("hal_net_init failed");
+    }
 
     /* Initialize subsystems */
     syscall_init();
     mmu_init();
     sched_init();
     vfs_init();
+    net_init();
 
     /* Register IRQ handlers */
     hal_irq_register(ZEN_IRQ_TIMER, timer_irq_handler);
@@ -175,9 +186,11 @@ _Noreturn void kernel_main(void)
     hal_timer_stop();
 
     /* Cleanup in reverse init order */
+    net_shutdown();
     vfs_shutdown();
     sched_shutdown();
     mmu_shutdown();
+    hal_net_shutdown();
     hal_shutdown();
 
     kprintf("goodbye\n");

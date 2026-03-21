@@ -36,8 +36,8 @@ int32_t syscall_dispatch(zen_syscall_args_t *args)
     return ZEN_OK;
 }
 
-int32_t zen_syscall(zen_syscall_t number, int32_t a0, int32_t a1,
-                    int32_t a2, int32_t a3)
+int32_t zen_syscall(zen_syscall_t number, intptr_t a0, intptr_t a1,
+                    intptr_t a2, intptr_t a3)
 {
     zen_syscall_args_t args = {
         .number = number,
