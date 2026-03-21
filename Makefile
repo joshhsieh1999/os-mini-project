@@ -5,7 +5,8 @@ LDFLAGS =
 # Source files
 SRC_HAL    = src/hal/hal.c src/hal/hal_timer.c
 SRC_KERNEL = src/kernel/kernel.c src/kernel/syscall.c \
-             src/kernel/process.c src/kernel/mmu.c src/kernel/vfs.c
+             src/kernel/process.c src/kernel/mmu.c src/kernel/vfs.c \
+             src/kernel/shell.c
 SRC_LIB    = src/lib/kprintf.c
 SRC_MAIN   = src/main.c
 SRC_ASM    = src/hal/context_switch.S

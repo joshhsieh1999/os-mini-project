@@ -4,6 +4,7 @@
 #include "zen/process.h"
 #include "zen/mmu.h"
 #include "zen/vfs.h"
+#include "zen/shell.h"
 #include "zen/errno.h"
 #include <stdio.h>
 #include <stdarg.h>
@@ -40,10 +41,20 @@ static void fault_irq_handler(zen_irq_t irq, void *context)
 
 /* ── Syscall Handlers ── */
 
+static int32_t handle_getline(zen_syscall_args_t *args)
+{
+    (void)args;
+    sched_wait_io();
+    /* Resumed: stdin_buf has been filled by the kernel */
+    zen_pcb_t *pcb = sched_current();
+    return pcb ? pcb->stdin_len : -1;
+}
+
 static int32_t handle_shutdown(zen_syscall_args_t *args)
 {
     (void)args;
     kernel_request_shutdown();
+    sched_yield();
     return ZEN_OK;
 }
 
@@ -85,7 +96,7 @@ bool kernel_shutdown_requested(void)
 
 int32_t kernel_tick(void)
 {
-    hal_timer_tick();
+    hal_drain_pending_ticks();
     sched_reap_zombies();
     return ZEN_OK;
 }
@@ -110,15 +121,26 @@ _Noreturn void kernel_main(void)
     hal_irq_register(ZEN_IRQ_SYSCALL, syscall_irq_handler);
     hal_irq_register(ZEN_IRQ_FAULT, fault_irq_handler);
 
+    /* Start preemptive timer (SIGALRM every 10ms) */
+    hal_timer_start();
+
     /* Register kernel syscalls */
+    syscall_register(ZEN_SYS_GETLINE, handle_getline);
     syscall_register(ZEN_SYS_SHUTDOWN, handle_shutdown);
 
     /* Create init process (PID 1) */
-    zen_pid_t init_pid = sched_create_process(init_process);
+    zen_pid_t init_pid = sched_create_process(init_process, "init");
     if (init_pid < 0) {
         kernel_panic("failed to create init process: %d", init_pid);
     }
     kprintf("init process created with PID %d\n", init_pid);
+
+    /* Create interactive shell (PID 2) */
+    zen_pid_t shell_pid = sched_create_process(shell_process, "shell");
+    if (shell_pid < 0) {
+        kernel_panic("failed to create shell process: %d", shell_pid);
+    }
+    kprintf("shell process created with PID %d\n", shell_pid);
 
     kprintf("boot complete, entering main loop\n");
 
@@ -139,6 +161,8 @@ _Noreturn void kernel_main(void)
 
         zen_pcb_t *current = sched_current();
         if (!current) {
+            hal_idle();         /* ~10ms wait */
+            hal_timer_tick();   /* one tick per idle cycle */
             continue;
         }
 
@@ -146,6 +170,9 @@ _Noreturn void kernel_main(void)
     }
 
     kprintf("shutting down...\n");
+
+    /* Stop preemptive timer before cleanup */
+    hal_timer_stop();
 
     /* Cleanup in reverse init order */
     vfs_shutdown();

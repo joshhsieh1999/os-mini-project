@@ -29,6 +29,12 @@
 /* Syscall table size */
 #define ZEN_MAX_SYSCALLS        32U
 
+/* Preemptive timer interval (microseconds) */
+#define ZEN_TIMER_INTERVAL_US   10000U       /* 10 ms */
+
+/* Signal handler alternate stack size */
+#define ZEN_SIGSTACK_SIZE       (16U * 1024U)
+
 /* Stack size per simulated process: 8 KiB */
 #define ZEN_PROC_STACK_SIZE     (8U * 1024U)
 

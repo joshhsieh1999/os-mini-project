@@ -1,9 +1,11 @@
+#define _GNU_SOURCE
 #include "zen/process.h"
 #include "zen/kernel.h"
 #include "zen/syscall.h"
 #include "zen/mmu.h"
 #include "zen/errno.h"
 #include <string.h>
+#include <signal.h>
 
 /* ── Process Table ── */
 static zen_pcb_t  g_proc_table[ZEN_MAX_PROCS];
@@ -18,13 +20,30 @@ static zen_paddr_t g_stack_alloc_next = 0;
 /* Kernel context for switching back */
 extern zen_context_t g_kernel_ctx;
 
+/* ── Signal Mask Helper ── */
+static void unblock_sigalrm(void)
+{
+    sigset_t set;
+    sigemptyset(&set);
+    sigaddset(&set, SIGALRM);
+    sigprocmask(SIG_UNBLOCK, &set, NULL);
+}
+
 /* ── Entry Trampoline ── */
 /* hal_context_switch "returns" here on a fresh process.
    Calls the entry function, then sched_exit if it returns. */
 static void context_entry_trampoline(void)
 {
     zen_pcb_t *pcb = sched_current();
+
+    /* Enable preemption for this process */
+    g_in_process = 1;
+    unblock_sigalrm();
+
     pcb->entry();
+
+    /* Process returned — back to kernel mode */
+    g_in_process = 0;
     sched_exit(0);
 }
 
@@ -70,6 +89,45 @@ static int32_t find_idx(zen_pid_t pid)
         }
     }
     return -1;
+}
+
+/* ── Remove arbitrary node from ready queue ── */
+static void remove_from_ready(int32_t idx)
+{
+    if (g_ready_head == -1) {
+        return;
+    }
+
+    /* Sole element */
+    if (g_ready_head == idx && g_ready_tail == idx) {
+        g_ready_head = -1;
+        g_ready_tail = -1;
+        g_proc_table[idx].next_idx = -1;
+        return;
+    }
+
+    /* Head removal */
+    if (g_ready_head == idx) {
+        g_ready_head = g_proc_table[idx].next_idx;
+        g_proc_table[g_ready_tail].next_idx = g_ready_head;
+        g_proc_table[idx].next_idx = -1;
+        return;
+    }
+
+    /* Find predecessor */
+    int32_t prev = g_ready_head;
+    while (g_proc_table[prev].next_idx != idx) {
+        prev = g_proc_table[prev].next_idx;
+        if (prev == g_ready_head) {
+            return; /* Not found */
+        }
+    }
+
+    g_proc_table[prev].next_idx = g_proc_table[idx].next_idx;
+    if (g_ready_tail == idx) {
+        g_ready_tail = prev;
+    }
+    g_proc_table[idx].next_idx = -1;
 }
 
 /* ── Syscall Handlers ── */
@@ -130,7 +188,7 @@ void sched_shutdown(void)
     g_current_idx = -1;
 }
 
-zen_pid_t sched_create_process(void (*entry)(void))
+zen_pid_t sched_create_process(void (*entry)(void), const char *name)
 {
     /* Find a free slot */
     int32_t slot = -1;
@@ -162,6 +220,8 @@ zen_pid_t sched_create_process(void (*entry)(void))
     pcb->stack_size        = ZEN_PROC_STACK_SIZE;
     pcb->quantum_remaining = ZEN_SCHED_QUANTUM;
     pcb->entry             = entry;
+    strncpy(pcb->name, name ? name : "unnamed", 31);
+    pcb->name[31]          = '\0';
     pcb->next_idx          = -1;
     pcb->exit_code         = 0;
 
@@ -199,14 +259,32 @@ void sched_tick(void)
 {
     /* Wake sleeping processes */
     for (uint32_t i = 0; i < ZEN_MAX_PROCS; i++) {
-        if (g_proc_table[i].state == ZEN_PROC_WAITING) {
+        if (g_proc_table[i].state == ZEN_PROC_WAITING &&
+            g_proc_table[i].wait_reason == ZEN_WAIT_SLEEP) {
             if (g_proc_table[i].sleep_ticks > 0) {
                 g_proc_table[i].sleep_ticks--;
                 if (g_proc_table[i].sleep_ticks == 0) {
                     g_proc_table[i].state = ZEN_PROC_READY;
+                    g_proc_table[i].wait_reason = ZEN_WAIT_NONE;
                     enqueue_ready((int32_t)i);
                 }
             }
+        }
+    }
+
+    /* Wake IO-waiting process if stdin has data */
+    for (uint32_t i = 0; i < ZEN_MAX_PROCS; i++) {
+        if (g_proc_table[i].state == ZEN_PROC_WAITING &&
+            g_proc_table[i].wait_reason == ZEN_WAIT_IO) {
+            if (hal_stdin_poll()) {
+                int32_t n = hal_stdin_read_line(g_proc_table[i].stdin_buf,
+                                                sizeof(g_proc_table[i].stdin_buf));
+                g_proc_table[i].stdin_len = n;
+                g_proc_table[i].state = ZEN_PROC_READY;
+                g_proc_table[i].wait_reason = ZEN_WAIT_NONE;
+                enqueue_ready((int32_t)i);
+            }
+            break; /* Only one process reads stdin at a time */
         }
     }
 
@@ -307,6 +385,7 @@ void sched_sleep(uint32_t ticks)
     }
 
     pcb->state = ZEN_PROC_WAITING;
+    pcb->wait_reason = ZEN_WAIT_SLEEP;
     pcb->sleep_ticks = ticks;
 
     int32_t next = dequeue_ready();
@@ -321,6 +400,30 @@ void sched_sleep(uint32_t ticks)
     /* Switch back to kernel */
     hal_context_switch(&pcb->context, &g_kernel_ctx);
     /* Resumed after sleep */
+}
+
+void sched_wait_io(void)
+{
+    zen_pcb_t *pcb = sched_current();
+    if (!pcb) {
+        return;
+    }
+
+    pcb->state = ZEN_PROC_WAITING;
+    pcb->wait_reason = ZEN_WAIT_IO;
+
+    int32_t next = dequeue_ready();
+    if (next >= 0) {
+        g_current_idx = next;
+        g_proc_table[next].state = ZEN_PROC_RUNNING;
+        g_proc_table[next].quantum_remaining = ZEN_SCHED_QUANTUM;
+    } else {
+        g_current_idx = -1;
+    }
+
+    /* Switch back to kernel */
+    hal_context_switch(&pcb->context, &g_kernel_ctx);
+    /* Resumed after IO completes */
 }
 
 void sched_reap_zombies(void)
@@ -342,4 +445,74 @@ uint32_t sched_count(zen_proc_state_t state)
         }
     }
     return count;
+}
+
+int32_t sched_kill(zen_pid_t pid)
+{
+    int32_t idx = find_idx(pid);
+    if (idx < 0) {
+        return ZEN_EINVAL;
+    }
+
+    zen_pcb_t *pcb = &g_proc_table[idx];
+
+    switch (pcb->state) {
+    case ZEN_PROC_READY:
+        remove_from_ready(idx);
+        pcb->state = ZEN_PROC_ZOMBIE;
+        return ZEN_OK;
+    case ZEN_PROC_WAITING:
+        pcb->sleep_ticks = 0;
+        pcb->state = ZEN_PROC_ZOMBIE;
+        return ZEN_OK;
+    default:
+        return ZEN_EINVAL;
+    }
+}
+
+void sched_preempt(void)
+{
+    zen_pcb_t *pcb = sched_current();
+    if (!pcb) {
+        return;
+    }
+
+    pcb->state = ZEN_PROC_READY;
+    pcb->quantum_remaining = ZEN_SCHED_QUANTUM;
+    enqueue_ready(g_current_idx);
+
+    int32_t next = dequeue_ready();
+    if (next >= 0) {
+        g_current_idx = next;
+        g_proc_table[next].state = ZEN_PROC_RUNNING;
+        g_proc_table[next].quantum_remaining = ZEN_SCHED_QUANTUM;
+    }
+
+    /* Unblock SIGALRM before switching to kernel */
+    unblock_sigalrm();
+
+    /* Switch back to kernel */
+    hal_context_switch(&pcb->context, &g_kernel_ctx);
+    /* Resumed: process re-dispatched */
+}
+
+void hal_preempt_landing_pad(void)
+{
+    /* Arrive here after sigreturn with redirected PC.
+       SIGALRM is blocked, g_in_process is 0. */
+    sched_preempt();
+
+    /* Re-dispatched — restore full register state */
+    zen_pcb_t *pcb = sched_current();
+
+    g_in_process = 1;
+    unblock_sigalrm();
+
+    /* Restore all GPRs and jump to original interrupted PC (never returns) */
+    hal_preempt_resume(pcb->preempt_regs, pcb->preempt_pc, pcb->preempt_sp);
+}
+
+zen_pcb_t *sched_get_proc_table(void)
+{
+    return g_proc_table;
 }

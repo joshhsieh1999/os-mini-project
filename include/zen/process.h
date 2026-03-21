@@ -14,6 +14,13 @@ typedef enum {
     ZEN_PROC_ZOMBIE  = 4
 } zen_proc_state_t;
 
+/* ── Wait Reasons ── */
+typedef enum {
+    ZEN_WAIT_NONE  = 0,
+    ZEN_WAIT_SLEEP = 1,
+    ZEN_WAIT_IO    = 2
+} zen_wait_reason_t;
+
 /* ── Per-process File Descriptor Table Entry ── */
 typedef struct {
     zen_ino_t   inode;      /* Global inode number (0 = unused) */
@@ -40,6 +47,7 @@ typedef struct zen_pcb {
     uint32_t          quantum_remaining;
     uint32_t          total_ticks;
     uint32_t          sleep_ticks;
+    zen_wait_reason_t wait_reason;
 
     /* Memory (Phase 3) */
     zen_paddr_t       page_table_base;
@@ -54,22 +62,39 @@ typedef struct zen_pcb {
     /* Entry function */
     void            (*entry)(void);
 
+    /* Process name */
+    char              name[32];
+
+    /* Stdin buffer (filled by kernel for IO-waiting processes) */
+    char              stdin_buf[256];
+    int32_t           stdin_len;
+
     /* Ready queue linkage (index into proc table, -1 = none) */
     int32_t           next_idx;
+
+    /* Preemption: full register snapshot from SIGALRM ucontext */
+    bool              preempted;
+    uint64_t          preempt_regs[31]; /* x0-x30 */
+    uint64_t          preempt_sp;
+    uint64_t          preempt_pc;
 } zen_pcb_t;
 
 /* ── Scheduler Interface ── */
 void        sched_init(void);
 void        sched_shutdown(void);
-zen_pid_t   sched_create_process(void (*entry)(void));
+zen_pid_t   sched_create_process(void (*entry)(void), const char *name);
 zen_pcb_t  *sched_current(void);
 zen_pcb_t  *sched_get_pcb(zen_pid_t pid);
+int32_t     sched_kill(zen_pid_t pid);
+zen_pcb_t  *sched_get_proc_table(void);
 void        sched_tick(void);
 void        sched_run_current(void);
 void        sched_yield(void);
 void        sched_exit(int32_t exit_code);
 void        sched_sleep(uint32_t ticks);
+void        sched_wait_io(void);
 void        sched_reap_zombies(void);
+void        sched_preempt(void);
 uint32_t    sched_count(zen_proc_state_t state);
 
 #endif /* ZEN_PROCESS_H */

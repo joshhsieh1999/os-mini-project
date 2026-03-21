@@ -15,6 +15,7 @@
 #define ZEN_SYS_SBRK        8
 #define ZEN_SYS_SLEEP       9
 #define ZEN_SYS_SHUTDOWN    10
+#define ZEN_SYS_GETLINE     11
 
 /* ── Syscall Argument Block ── */
 typedef struct {

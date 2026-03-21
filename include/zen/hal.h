@@ -39,6 +39,20 @@ zen_ssize_t hal_ram_write(zen_paddr_t dst, const void *src, uint32_t len);
 uint64_t hal_timer_ticks(void);
 void     hal_timer_tick(void);
 
+/* ── Preemptive Timer ── */
+void    hal_timer_start(void);
+void    hal_timer_stop(void);
+int32_t hal_drain_pending_ticks(void);
+
+/* Process context flag (volatile for signal handler access) */
+extern volatile int g_in_process;
+
+/* Full-state resume after preemption (assembly, never returns) */
+void hal_preempt_resume(uint64_t *regs, uint64_t pc, uint64_t sp);
+
+/* Preemption landing pad (called via modified ucontext after signal) */
+void hal_preempt_landing_pad(void);
+
 /* ── Interrupt Controller ── */
 void hal_irq_register(zen_irq_t irq, zen_irq_handler_t handler);
 void hal_irq_raise(zen_irq_t irq, void *context);
@@ -63,6 +77,11 @@ void hal_context_switch(zen_context_t *old_ctx, zen_context_t *new_ctx);
    trampoline() on the given stack. */
 void hal_context_init(zen_context_t *ctx, void *stack_top,
                       void (*trampoline)(void));
+
+/* ── Standard Input (host stdin) ── */
+bool    hal_stdin_poll(void);
+int32_t hal_stdin_read_line(char *buf, uint32_t size);
+void    hal_idle(void);
 
 /* ── Diagnostic ── */
 _Noreturn void hal_halt(const char *reason);

@@ -8,6 +8,7 @@ extern void test_syscall(void);
 extern void test_process(void);
 extern void test_mmu(void);
 extern void test_vfs(void);
+extern void test_preemption(void);
 
 int main(void)
 {
@@ -16,6 +17,7 @@ int main(void)
     test_process();
     test_mmu();
     test_vfs();
+    test_preemption();
     TEST_SUMMARY();
     return 0;
 }

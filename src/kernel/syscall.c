@@ -44,6 +44,8 @@ int32_t zen_syscall(zen_syscall_t number, int32_t a0, int32_t a1,
         .args   = {a0, a1, a2, a3},
         .retval = 0
     };
+    g_in_process = 0;
     hal_irq_raise(ZEN_IRQ_SYSCALL, &args);
+    g_in_process = 1;
     return args.retval;
 }

@@ -106,7 +106,7 @@ void test_vfs(void)
     /* File I/O requires a process context — tested via vfs_test_process */
     /* (The full open/write/read/close cycle runs inside a process) */
     g_test_ran = false;
-    sched_create_process(vfs_test_process);
+    sched_create_process(vfs_test_process, "vfs_test");
 
     /* Run the kernel loop manually */
     extern bool kernel_shutdown_requested(void);
